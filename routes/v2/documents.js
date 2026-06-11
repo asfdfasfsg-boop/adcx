@@ -77,7 +77,7 @@ async function requireHR(req, res, next) {
 function createTransporter() {
     return nodemailer.createTransport({
         service: "gmail",
-        auth: { user: process.env.EMAIL_US, pass: process.env.EMAIL_PASS }
+        auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS }
     });
 }
 
@@ -147,7 +147,7 @@ async function tryAutoGenerateLOC(student) {
         try {
             const transporter = createTransporter();
             await transporter.sendMail({
-                from:        process.env.EMAIL_US,
+                from:        process.env.EMAIL_USER,
                 to:          student.email,
                 subject:     "Congratulations! Your Letter of Completion — The Entrepreneurship Network",
                 html:        `<p>Dear ${student.name},</p><p>🎉 Congratulations on completing 100% of your internship programme!</p><p>Your Letter of Completion is now available in your Student Portal under <strong>My Documents</strong>.</p><p>Best regards,<br>HR Team<br>The Entrepreneurship Network</p>`,
@@ -173,6 +173,11 @@ router.get("/documents/my-status", requireStudent, async (req, res) => {
         // Trigger LOC check on every status load (non-blocking)
         tryAutoGenerateLOC(req.student).catch(() => {});
 
+        // Also fetch cert statuses from Student model for portal display
+        const studentData = await Student.findById(req.student._id)
+            .select("locStatus lorStatus starStatus coordinatorApprovalStatus attendancePercentage performanceScore internshipCompleted")
+            .lean();
+
         res.json({
             success:         true,
             status:          doc.uploadStatus,
@@ -190,7 +195,18 @@ router.get("/documents/my-status", requireStudent, async (req, res) => {
             locUrl:           doc.locUrl || null,
             locSentAt:        doc.locSentAt || null,
             locDocumentNumber: doc.locDocumentNumber || null,
-            uploadedAt:       doc.uploadedAt
+            star_url:         doc.starUrl || null,
+            starUrl:          doc.starUrl || null,
+            starSentAt:       doc.starSentAt || null,
+            uploadedAt:       doc.uploadedAt,
+            // Cert pipeline statuses from Student model
+            locStatus:    studentData?.locStatus    || "not_eligible",
+            lorStatus:    studentData?.lorStatus    || "not_eligible",
+            starStatus:   studentData?.starStatus   || "not_submitted",
+            coordinatorApprovalStatus: studentData?.coordinatorApprovalStatus || null,
+            attendancePercentage: studentData?.attendancePercentage || 0,
+            performanceScore:     studentData?.performanceScore     || 0,
+            internshipCompleted:  studentData?.internshipCompleted  || false
         });
     } catch (err) {
         console.error("[DOCS] my-status error:", err.message);
@@ -267,6 +283,7 @@ router.post("/documents/submit", requireStudent, async (req, res) => {
         }
         doc.uploadStatus = "pending";
         doc.uploadedAt   = new Date();
+        doc.documentsSubmittedAt = new Date();
         doc.rejectionReason = null;
         await doc.save();
 
@@ -274,13 +291,13 @@ router.post("/documents/submit", requireStudent, async (req, res) => {
         try {
             const transporter = createTransporter();
             await transporter.sendMail({
-                from:    process.env.EMAIL_US,
-                to:      process.env.EMAIL_US,
+                from:    process.env.EMAIL_USER,
+                to:      process.env.EMAIL_USER,
                 subject: `[TEN] New Document Submission — ${req.student.name} (${req.student.employeeId})`,
                 html:    `<p>Student <strong>${req.student.name}</strong> (${req.student.employeeId}) has submitted their documents for review.</p><p>Please log in to the HR portal → Generate Documents → Pending to review.</p>`
             });
             await MailHistory.create({
-                recipientEmail: process.env.EMAIL_US || "",
+                recipientEmail: process.env.EMAIL_USER || "",
                 recipientName: "HR",
                 studentId: req.student._id,
                 subject: `[TEN] New Document Submission — ${req.student.name} (${req.student.employeeId})`,
@@ -291,7 +308,7 @@ router.post("/documents/submit", requireStudent, async (req, res) => {
         } catch (err) {
             try {
                 await MailHistory.create({
-                    recipientEmail: process.env.EMAIL_US || "",
+                    recipientEmail: process.env.EMAIL_USER || "",
                     recipientName: "HR",
                     studentId: req.student._id,
                     subject: `[TEN] New Document Submission — ${req.student.name} (${req.student.employeeId})`,
@@ -406,7 +423,7 @@ router.post("/admin/documents/generate-offer-letters", requireHR, async (req, re
                 try {
                     const transporter = createTransporter();
                     await transporter.sendMail({
-                        from:    process.env.EMAIL_US,
+                        from:    process.env.EMAIL_USER,
                         to:      student.email,
                         subject: `Your Internship Offer Letter — The Entrepreneurship Network`,
                         html:    `<p>Dear ${student.name},</p><p>Congratulations! Please find your Internship Offer Letter attached to this email.</p><p>Welcome to TEN! Log in to your student portal to track your progress.</p><p>Best regards,<br>HR Team<br>The Entrepreneurship Network</p>`,
@@ -638,7 +655,7 @@ router.post("/admin/documents/generate-lor/:studentId", requireHR, async (req, r
         try {
             const transporter = createTransporter();
             await transporter.sendMail({
-                from:        process.env.EMAIL_US,
+                from:        process.env.EMAIL_USER,
                 to:          student.email,
                 subject:     "Your Letter of Recommendation — The Entrepreneurship Network",
                 html:        `<p>Dear ${student.name},</p><p>Please find your Letter of Recommendation attached to this email.</p><p>You can also download it anytime from your Student Portal under <strong>My Documents</strong>.</p><p>Best regards,<br>HR Team<br>The Entrepreneurship Network</p>`,
@@ -694,7 +711,7 @@ router.patch("/admin/documents/reject/:studentId", requireHR, async (req, res) =
             if (student) {
                 const transporter = createTransporter();
                 await transporter.sendMail({
-                    from:    process.env.EMAIL_US,
+                    from:    process.env.EMAIL_USER,
                     to:      student.email,
                     subject: `[TEN] Document Review Update`,
                     html:    `<p>Dear ${student.name},</p><p>Your submitted documents have been reviewed and require re-submission.</p><p><strong>Reason:</strong> ${doc.rejectionReason}</p><p>Please log in to your student portal and re-upload your documents.</p>`
